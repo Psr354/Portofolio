@@ -1097,16 +1097,40 @@ section:nth-of-type(even) {
   font-family: 'Fira Code', monospace;
   font-size: 1.1rem;
   line-height: 1;
-  transition: transform 180ms ease;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.experience-details[open] summary {
+.experience-details[open] summary,
+.experience-details.is-expanded summary {
   color: var(--accent-hover);
 }
 
-.experience-details[open] summary::after {
-  content: '\2191';
-  transform: translateY(-1px);
+.experience-details[open] summary::after,
+.experience-anim-ready .experience-details.is-expanded summary::after {
+  transform: rotate(180deg);
+}
+
+.experience-anim-ready .experience-details[open]:not(.is-expanded) summary::after {
+  transform: rotate(0deg);
+}
+
+.experience-anim-ready .experience-details-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms ease;
+}
+
+.experience-anim-ready .experience-details.is-expanded .experience-details-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.experience-anim-ready .experience-details-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 .experience-details ul {

@@ -41,6 +41,200 @@ function type() {
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+let suppressExperienceAutoOpen = false;
+let anchorScrollIdleTimer = null;
+let anchorScrollMaxTimer = null;
+
+function clearExperienceAutoOpenSuppression() {
+  suppressExperienceAutoOpen = false;
+  clearTimeout(anchorScrollIdleTimer);
+  clearTimeout(anchorScrollMaxTimer);
+}
+
+function suspendExperienceAutoOpenForAnchor() {
+  suppressExperienceAutoOpen = true;
+  clearTimeout(anchorScrollIdleTimer);
+  clearTimeout(anchorScrollMaxTimer);
+  anchorScrollIdleTimer = setTimeout(clearExperienceAutoOpenSuppression, 260);
+  anchorScrollMaxTimer = setTimeout(clearExperienceAutoOpenSuppression, 1200);
+}
+
+function initExperienceAutoExpand() {
+  const detailsList = [...document.querySelectorAll('.experience-details')];
+  if (!detailsList.length) return;
+
+  const canAnimate = !prefersReducedMotion.matches;
+  if (canAnimate) {
+    document.documentElement.classList.add('experience-anim-ready');
+  }
+
+  const state = new WeakMap();
+
+  const updateSummaryLabel = (details, expanded) => {
+    const summary = details.querySelector('summary');
+    if (!summary) return;
+    const baseLabel =
+      summary.dataset.labelBase ||
+      summary.getAttribute('aria-label')?.replace(/^(Show|Hide)\s+/i, '') ||
+      'experience details';
+    summary.dataset.labelBase = baseLabel;
+    const text = `${expanded ? 'Hide' : 'Show'} ${baseLabel}`;
+    summary.setAttribute('aria-label', text);
+    const srText = summary.querySelector('.sr-only');
+    if (srText) srText.textContent = text;
+  };
+
+  const setExpanded = (details, expand) => {
+    const entry = state.get(details);
+    if (!entry) return;
+
+    clearTimeout(entry.closeTimer);
+    cancelAnimationFrame(entry.openFrame1);
+    cancelAnimationFrame(entry.openFrame2);
+    if (entry.onTransitionEnd && entry.panel) {
+      entry.panel.removeEventListener('transitionend', entry.onTransitionEnd);
+      entry.onTransitionEnd = null;
+    }
+
+    if (!canAnimate || !entry.panel) {
+      details.open = expand;
+      details.classList.toggle('is-expanded', expand);
+      updateSummaryLabel(details, expand);
+      return;
+    }
+
+    if (expand) {
+      entry.animating = true;
+      details.open = true;
+      updateSummaryLabel(details, true);
+      entry.openFrame1 = requestAnimationFrame(() => {
+        entry.openFrame2 = requestAnimationFrame(() => {
+          details.classList.add('is-expanded');
+          entry.animating = false;
+        });
+      });
+    } else {
+      entry.animating = true;
+      details.classList.remove('is-expanded');
+      updateSummaryLabel(details, false);
+      const finishClose = () => {
+        if (!details.classList.contains('is-expanded')) {
+          details.open = false;
+        }
+        entry.animating = false;
+        clearTimeout(entry.closeTimer);
+        if (entry.onTransitionEnd) {
+          entry.panel.removeEventListener('transitionend', entry.onTransitionEnd);
+          entry.onTransitionEnd = null;
+        }
+      };
+      entry.onTransitionEnd = event => {
+        if (event.target === entry.panel && event.propertyName === 'grid-template-rows') {
+          finishClose();
+        }
+      };
+      entry.panel.addEventListener('transitionend', entry.onTransitionEnd);
+      entry.closeTimer = setTimeout(finishClose, 520);
+    }
+  };
+
+  detailsList.forEach(details => {
+    const summary = details.querySelector('summary');
+    const panel = details.querySelector('.experience-details-panel');
+    state.set(details, {
+      panel,
+      autoTriggered: false,
+      userInteracted: false,
+      animating: false,
+      openFrame1: 0,
+      openFrame2: 0,
+      closeTimer: null,
+      onTransitionEnd: null
+    });
+
+    if (details.open) {
+      details.classList.add('is-expanded');
+      updateSummaryLabel(details, true);
+    } else {
+      updateSummaryLabel(details, false);
+    }
+
+    if (summary) {
+      summary.addEventListener('click', event => {
+        const entry = state.get(details);
+        entry.userInteracted = true;
+        entry.autoTriggered = true;
+        if (!canAnimate || !entry.panel) return;
+        event.preventDefault();
+        const isCurrentlyExpanded = details.open && details.classList.contains('is-expanded');
+        setExpanded(details, !isCurrentlyExpanded);
+      });
+    }
+
+    details.addEventListener('toggle', () => {
+      const entry = state.get(details);
+      if (!entry || entry.animating) return;
+      if (details.open) {
+        entry.autoTriggered = true;
+        details.classList.add('is-expanded');
+        updateSummaryLabel(details, true);
+      } else {
+        details.classList.remove('is-expanded');
+        updateSummaryLabel(details, false);
+      }
+    });
+  });
+
+  if (prefersReducedMotion.matches) return;
+
+  let lastScrollY = window.scrollY;
+  let scrollTicking = false;
+
+  const checkAutoExpand = () => {
+    const currentScrollY = window.scrollY;
+    const scrollingDown = currentScrollY > lastScrollY + 2;
+    lastScrollY = currentScrollY;
+
+    if (suppressExperienceAutoOpen) {
+      clearTimeout(anchorScrollIdleTimer);
+      anchorScrollIdleTimer = setTimeout(clearExperienceAutoOpenSuppression, 200);
+      scrollTicking = false;
+      return;
+    }
+
+    if (!scrollingDown) {
+      scrollTicking = false;
+      return;
+    }
+
+    const triggerLine = window.innerHeight * 0.68;
+    const minBottom = window.innerHeight * 0.2;
+
+    detailsList.forEach(details => {
+      const entry = state.get(details);
+      if (!entry || entry.autoTriggered || entry.userInteracted || details.open) return;
+
+      const card = details.closest('.experience-card') || details;
+      const rect = card.getBoundingClientRect();
+      if (rect.top <= triggerLine && rect.bottom >= minBottom) {
+        entry.autoTriggered = true;
+        setExpanded(details, true);
+      }
+    });
+
+    scrollTicking = false;
+  };
+
+  window.addEventListener('scroll', () => {
+    if (scrollTicking) return;
+    scrollTicking = true;
+    requestAnimationFrame(checkAutoExpand);
+  }, { passive: true });
+
+  window.addEventListener('wheel', clearExperienceAutoOpenSuppression, { passive: true });
+  window.addEventListener('touchstart', clearExperienceAutoOpenSuppression, { passive: true });
+}
+
 function initScrollReveal() {
   const targets = document.querySelectorAll(
     'main .section-title, .about-photo, .about-copy, .experience-item, .achievement-card, .project-card, .competency-card, .toolchain-card, .practice-panel, .contact-intro, .contact-btn'
@@ -153,6 +347,23 @@ function initScrollProgress() {
     measureSections();
     updateProgress();
   }, { passive: true });
+
+  if ('ResizeObserver' in window) {
+    const main = document.querySelector('main');
+    if (main) {
+      let mainResizeTicking = false;
+      const resizeObserver = new ResizeObserver(() => {
+        if (mainResizeTicking) return;
+        mainResizeTicking = true;
+        requestAnimationFrame(() => {
+          measureSections();
+          updateProgress();
+          mainResizeTicking = false;
+        });
+      });
+      resizeObserver.observe(main);
+    }
+  }
 
   measureSections();
   updateProgress();
@@ -335,7 +546,7 @@ function initCursorEffect() {
     lastMoveTime = now;
     cursor.classList.add('is-visible');
     canvas.classList.add('is-visible');
-    cursor.classList.toggle('is-interactive', Boolean(event.target.closest('a, button')));
+    cursor.classList.toggle('is-interactive', Boolean(event.target.closest('a, button, summary')));
     if (!cursorFrame) {
       lastFrameTime = now;
       cursorFrame = requestAnimationFrame(renderCursor);
@@ -356,6 +567,7 @@ function initCursorEffect() {
 document.addEventListener('DOMContentLoaded', () => {
   type();
   initScrollReveal();
+  initExperienceAutoExpand();
   initAchievementFilters();
   initScrollProgress();
   initCursorEffect();
@@ -365,8 +577,12 @@ document.addEventListener('DOMContentLoaded', () => {
 document.querySelectorAll('a[href^="#"]').forEach(anchor => {
   anchor.addEventListener('click', function(e) {
     e.preventDefault();
-    const target = document.querySelector(this.getAttribute('href'));
+    const href = this.getAttribute('href');
+    const target = document.querySelector(href);
     if (target) {
+      if (href !== '#experience') {
+        suspendExperienceAutoOpenForAnchor();
+      }
       target.scrollIntoView({
         behavior: prefersReducedMotion.matches ? 'auto' : 'smooth',
         block: 'start'
